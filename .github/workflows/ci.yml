@@ -1,0 +1,66 @@
+name: API security checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests-and-bandit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: mkdir -p reports
+      - run: python -m pytest -q --junitxml=reports/pytest.xml
+      - name: Bandit SAST
+        run: bandit -r secure_api -f json -o reports/bandit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-and-sast
+          path: reports/
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements-dev.txt
+      - run: mkdir -p reports
+      - name: Audit dependencies against PyPI advisories
+        run: pip-audit -r requirements.txt -f json -o reports/pip-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-audit
+          path: reports/
+  snyk-sca:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt
+      - run: mkdir -p reports
+      - uses: snyk/actions/setup@master
+      - name: Snyk SCA (requires repository secret SNYK_TOKEN)
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          if [ -z "$SNYK_TOKEN" ]; then
+            echo 'Add SNYK_TOKEN in Settings > Secrets and variables > Actions.'
+            exit 1
+          fi
+          snyk test --file=requirements.txt --package-manager=pip --command=python3 --severity-threshold=high --json-file-output=reports/snyk.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: snyk-sca
+          path: reports/
